@@ -1,0 +1,515 @@
+{
+  "name": "Telegram to Obsidian",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": ["message"]
+      },
+      "id": "telegram-trigger",
+      "name": "Telegram Trigger",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.1,
+      "position": [0, 300],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "voice-check",
+              "leftValue": "={{ $json.message.voice }}",
+              "rightValue": "",
+              "operator": {
+                "type": "object",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "or"
+        }
+      },
+      "id": "is-voice-message",
+      "name": "Is Voice Message?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "get",
+        "fileId": "={{ $json.message.voice.file_id }}"
+      },
+      "id": "telegram-get-file",
+      "name": "Get Voice File Info",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [440, 200],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.telegram.org/file/bot{{ $credentials.telegramApi.accessToken }}/{{ $json.result.file_path }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "download-voice-file",
+      "name": "Download Voice File",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [660, 200],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "operation": "transcribe",
+        "binaryPropertyName": "data",
+        "options": {
+          "language": "ru"
+        }
+      },
+      "id": "openai-transcribe",
+      "name": "Transcribe Voice (Whisper)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [880, 200],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "text-assignment",
+              "name": "text",
+              "value": "={{ $json.text }}",
+              "type": "string"
+            },
+            {
+              "id": "source-assignment",
+              "name": "source",
+              "value": "telegram_voice",
+              "type": "string"
+            },
+            {
+              "id": "chat-id-assignment",
+              "name": "chatId",
+              "value": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "prepare-voice-data",
+      "name": "Prepare Voice Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1100, 200]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "text-assignment",
+              "name": "text",
+              "value": "={{ $json.message.text }}",
+              "type": "string"
+            },
+            {
+              "id": "source-assignment",
+              "name": "source",
+              "value": "telegram_text",
+              "type": "string"
+            },
+            {
+              "id": "chat-id-assignment",
+              "name": "chatId",
+              "value": "={{ $json.message.chat.id }}",
+              "type": "number"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "prepare-text-data",
+      "name": "Prepare Text Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [440, 400]
+    },
+    {
+      "parameters": {},
+      "id": "merge-inputs",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1320, 300]
+    },
+    {
+      "parameters": {
+        "resource": "chat",
+        "operation": "complete",
+        "model": "gpt-4o-mini",
+        "messages": {
+          "values": [
+            {
+              "content": "Ты помощник для обработки входящих сообщений.\n\nЗадача: проанализировать сообщение и вернуть JSON.\n\nТипы сообщений:\n- \"note\" — мысль, идея, заметка, напоминание, наблюдение\n- \"command\" — вопрос к системе, команда (например: \"покажи заметки за сегодня\")\n\nДля type=\"note\":\n- title: краткое название (2-5 слов, латиница или кириллица, без спецсимволов / \\ : * ? \" < > |)\n- content: текст заметки (исправь грамматику, убери слова-паразиты, сохрани смысл)\n\nДля type=\"command\":\n- command: что хочет пользователь\n\nОтвет ТОЛЬКО валидный JSON без markdown-обёртки:\n{\"type\": \"note\", \"title\": \"Название заметки\", \"content\": \"Текст заметки\"}\nили\n{\"type\": \"command\", \"command\": \"описание команды\"}",
+              "role": "system"
+            },
+            {
+              "content": "={{ $json.text }}",
+              "role": "user"
+            }
+          ]
+        },
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 500
+        }
+      },
+      "id": "openai-classify",
+      "name": "Classify Message (GPT)",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1.8,
+      "position": [1540, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Parse LLM response and prepare data for note creation\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const llmResponse = item.json.message?.content || item.json.content || '';\n  const source = item.json.source || 'telegram_text';\n  const chatId = item.json.chatId;\n  \n  let parsed;\n  try {\n    // Try to parse JSON from LLM response\n    parsed = JSON.parse(llmResponse.trim());\n  } catch (e) {\n    // If parsing fails, treat as note with original text\n    parsed = {\n      type: 'note',\n      title: 'Untitled Note',\n      content: llmResponse\n    };\n  }\n  \n  // Generate timestamp in Moscow timezone (UTC+3)\n  const now = new Date();\n  const mskOffset = 3 * 60 * 60 * 1000;\n  const mskDate = new Date(now.getTime() + mskOffset);\n  const timestamp = mskDate.toISOString().replace('Z', '+03:00');\n  \n  // Sanitize title for filename\n  let safeTitle = (parsed.title || 'Untitled')\n    .replace(/[/\\\\:*?\"<>|]/g, '')\n    .replace(/\\s+/g, '_')\n    .substring(0, 50);\n  \n  // Add timestamp to filename to avoid conflicts\n  const datePrefix = mskDate.toISOString().split('T')[0];\n  const fileName = `${datePrefix}_${safeTitle}.md`;\n  \n  results.push({\n    json: {\n      type: parsed.type,\n      title: parsed.title || 'Untitled',\n      content: parsed.content || '',\n      command: parsed.command || '',\n      source: source,\n      chatId: chatId,\n      timestamp: timestamp,\n      fileName: fileName\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "parse-llm-response",
+      "name": "Parse LLM Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "type-check",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "note",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "is-note",
+      "name": "Is Note?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1980, 300]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Generate markdown content with YAML frontmatter\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const { title, content, source, timestamp } = item.json;\n  \n  const markdown = `---\ncreated: ${timestamp}\nsource: ${source}\nstatus: inbox\ntags:\n  - inbox\n  - unprocessed\n---\n\n${content}\n`;\n  \n  results.push({\n    json: {\n      ...item.json,\n      markdown: markdown\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "create-markdown",
+      "name": "Create Markdown",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2200, 200]
+    },
+    {
+      "parameters": {
+        "operation": "toText",
+        "sourceProperty": "markdown",
+        "options": {
+          "fileName": "={{ $json.fileName }}",
+          "mimeType": "text/markdown"
+        }
+      },
+      "id": "convert-to-file",
+      "name": "Convert to File",
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.1,
+      "position": [2420, 200]
+    },
+    {
+      "parameters": {
+        "operation": "write",
+        "fileName": "=/obsidian-vault/00_Inbox/{{ $json.fileName }}",
+        "dataPropertyName": "data"
+      },
+      "id": "write-file",
+      "name": "Write to Obsidian",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1,
+      "position": [2640, 200]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Parse LLM Response').item.json.chatId }}",
+        "text": "={{ '✅ Заметка сохранена!\\n\\n📝 ' + $('Parse LLM Response').item.json.title + '\\n📁 00_Inbox/' + $('Parse LLM Response').item.json.fileName }}",
+        "additionalFields": {}
+      },
+      "id": "telegram-confirm-note",
+      "name": "Confirm Note Saved",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [2860, 200],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chatId }}",
+        "text": "={{ '🤖 Команда распознана:\\n\\n' + $json.command + '\\n\\n⚠️ Обработка команд будет добавлена в Шаге 2 (RAG)' }}",
+        "additionalFields": {}
+      },
+      "id": "telegram-confirm-command",
+      "name": "Confirm Command",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [2200, 400],
+      "credentials": {
+        "telegramApi": {
+          "id": "telegram-credentials",
+          "name": "Telegram Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Is Voice Message?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Voice Message?": {
+      "main": [
+        [
+          {
+            "node": "Get Voice File Info",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare Text Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Voice File Info": {
+      "main": [
+        [
+          {
+            "node": "Download Voice File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Voice File": {
+      "main": [
+        [
+          {
+            "node": "Transcribe Voice (Whisper)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transcribe Voice (Whisper)": {
+      "main": [
+        [
+          {
+            "node": "Prepare Voice Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Voice Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Text Data": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "Classify Message (GPT)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Message (GPT)": {
+      "main": [
+        [
+          {
+            "node": "Parse LLM Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse LLM Response": {
+      "main": [
+        [
+          {
+            "node": "Is Note?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Note?": {
+      "main": [
+        [
+          {
+            "node": "Create Markdown",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Confirm Command",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Markdown": {
+      "main": [
+        [
+          {
+            "node": "Convert to File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to File": {
+      "main": [
+        [
+          {
+            "node": "Write to Obsidian",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Write to Obsidian": {
+      "main": [
+        [
+          {
+            "node": "Confirm Note Saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "obsidian"
+    },
+    {
+      "name": "telegram"
+    }
+  ],
+  "triggerCount": 1,
+  "active": false
+}
